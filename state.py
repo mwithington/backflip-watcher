@@ -8,7 +8,13 @@ STATE_PATH = Path(__file__).parent / "uploaded.json"
 def load(path: Path = STATE_PATH) -> set[str]:
     if not path.exists():
         return set()
-    return set(json.loads(path.read_text(encoding="utf-8")))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, list):
+            return set()
+        return set(data)
+    except (json.JSONDecodeError, ValueError):
+        return set()
 
 
 def save(uploaded: set[str], path: Path = STATE_PATH) -> None:

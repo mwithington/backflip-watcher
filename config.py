@@ -16,9 +16,12 @@ class Config:
 def load(path: Path = CONFIG_PATH) -> "Config | None":
     if not path.exists():
         return None
-    with open(path, "rb") as f:
-        data = tomllib.load(f)
-    return Config(**data)
+    try:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+        return Config(**data)
+    except (tomllib.TOMLDecodeError, TypeError, KeyError):
+        return None
 
 
 def save(config: Config, path: Path = CONFIG_PATH) -> None:
@@ -31,5 +34,14 @@ def save(config: Config, path: Path = CONFIG_PATH) -> None:
 
 
 def _toml_str(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    escaped = (
+        value
+        .replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\b", "\\b")
+        .replace("\f", "\\f")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+    )
     return f'"{escaped}"'
