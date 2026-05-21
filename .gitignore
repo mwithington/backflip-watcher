@@ -6,3 +6,4 @@ uploaded.json
 dist/
 build/
 *.spec
+.venv/
