@@ -1,0 +1,50 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install pyinstaller watchdog httpx
+
+      - name: Build EXE
+        run: pyinstaller --onefile --windowed --name backflip-watcher main.py
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: backflip-watcher-exe
+          path: dist/backflip-watcher.exe
+
+      - name: Publish latest release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest Build
+          prerelease: true
+          files: dist/backflip-watcher.exe
+          body: |
+            Automatically built from the latest commit on `main`.
+
+            **Download `backflip-watcher.exe` below to get started.**
+
+            ### Setup
+            1. Run `backflip-watcher.exe`
+            2. Set **Replay folder** to your Rocket League Demos directory
+            3. Set **API URL** to `http://backflip-api.withy.home/replay`
+            4. Set **API key** to the shared secret configured on the bot
+            5. Click **Save & Start**
