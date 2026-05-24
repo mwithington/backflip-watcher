@@ -1,8 +1,9 @@
 # state.py
 import json
+import sys
 from pathlib import Path
 
-STATE_PATH = Path(__file__).parent / "uploaded.json"
+STATE_PATH = Path(sys.executable).parent / "uploaded.json"
 
 
 def load(path: Path = STATE_PATH) -> set[str]:

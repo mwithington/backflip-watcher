@@ -1,9 +1,10 @@
 # config.py
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-CONFIG_PATH = Path(__file__).parent / "config.toml"
+CONFIG_PATH = Path(sys.executable).parent / "config.toml"
 
 
 @dataclass
