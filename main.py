@@ -4,7 +4,9 @@ import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, scrolledtext
+from urllib.parse import urlparse, urlunparse
 
+import httpx
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
@@ -62,6 +64,7 @@ class App:
         self.api_url = ""
         self.api_key = ""
         self.watch_dir = ""
+        self._session_id: str | None = None
         self._build_ui()
         self._load_saved_config()
 
@@ -89,8 +92,24 @@ class App:
             row=2, column=1, columnspan=2, sticky="ew", **pad
         )
 
+        tk.Label(f, text="Session:").grid(row=3, column=0, sticky="w", **pad)
+        self._session_name_var = tk.StringVar()
+        tk.Entry(f, textvariable=self._session_name_var, width=25,
+                 ).grid(row=3, column=1, sticky="ew", **pad)
+        sess_btn_frame = tk.Frame(f)
+        sess_btn_frame.grid(row=3, column=2, **pad)
+        self._start_sess_btn = tk.Button(
+            sess_btn_frame, text="Start", command=self._start_session, width=8
+        )
+        self._start_sess_btn.pack(side=tk.LEFT, padx=2)
+        self._stop_sess_btn = tk.Button(
+            sess_btn_frame, text="Stop", command=self._stop_session,
+            state=tk.DISABLED, width=8
+        )
+        self._stop_sess_btn.pack(side=tk.LEFT)
+
         btn_row = tk.Frame(f)
-        btn_row.grid(row=3, column=0, columnspan=3, pady=6)
+        btn_row.grid(row=4, column=0, columnspan=3, pady=6)
         self._start_btn = tk.Button(
             btn_row, text="Save & Start", command=self._start, width=14
         )
@@ -103,7 +122,11 @@ class App:
         self._log_area = scrolledtext.ScrolledText(
             f, width=62, height=14, state=tk.DISABLED
         )
-        self._log_area.grid(row=4, column=0, columnspan=3, pady=(6, 0))
+        self._log_area.grid(row=5, column=0, columnspan=3, pady=(6, 0))
+
+    def _base_url(self) -> str:
+        p = urlparse(self.api_url)
+        return urlunparse((p.scheme, p.netloc, "", "", "", ""))
 
     def _browse(self) -> None:
         initial = self._dir_var.get() or str(DEFAULT_REPLAY_DIR)
@@ -173,11 +196,94 @@ class App:
         self._stop_btn.config(state=tk.DISABLED)
         self._log("■  Stopped.")
 
+    # ---------------------------------------------------------- Session actions
+
+    def _start_session(self) -> None:
+        if not self.api_url or not self.api_key:
+            self._log("✗ Save settings first before starting a session.")
+            return
+        name = self._session_name_var.get().strip()
+        threading.Thread(target=self._do_start_session, args=(name,), daemon=True).start()
+
+    def _do_start_session(self, name: str) -> None:
+        try:
+            body = {"name": name} if name else {}
+            resp = httpx.post(
+                f"{self._base_url()}/session/start",
+                json=body,
+                headers={"X-API-Key": self.api_key},
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                self._session_id = data["session_id"]
+                self.root.after(0, self._on_session_started, data["session_id"])
+            elif resp.status_code == 409:
+                data = resp.json()
+                sid = data.get("session_id", "")
+                if sid:
+                    msg = f"✗ Session already active: {sid} — end it first via /backflip session end {sid} in Discord"
+                else:
+                    msg = f"✗ {data.get('error', 'conflict')}"
+                self.root.after(0, self._log, msg)
+            else:
+                self.root.after(0, self._log, f"✗ Failed to start session: HTTP {resp.status_code}")
+        except Exception as e:
+            self.root.after(0, self._log, f"✗ Failed to start session: {e}")
+
+    def _on_session_started(self, session_id: str) -> None:
+        self._start_sess_btn.config(state=tk.DISABLED)
+        self._stop_sess_btn.config(state=tk.NORMAL)
+        self._log(f"▶ Session started: {session_id}")
+
+    def _stop_session(self) -> None:
+        if not self._session_id:
+            return
+        threading.Thread(target=self._do_stop_session, args=(self._session_id,), daemon=True).start()
+
+    def _do_stop_session(self, session_id: str) -> None:
+        try:
+            resp = httpx.post(
+                f"{self._base_url()}/session/end",
+                json={"session_id": session_id},
+                headers={"X-API-Key": self.api_key},
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                self._session_id = None
+                self.root.after(0, self._on_session_stopped)
+            else:
+                self.root.after(0, self._log, f"✗ Failed to end session: HTTP {resp.status_code}")
+        except Exception as e:
+            self.root.after(0, self._log, f"✗ Failed to end session: {e}")
+
+    def _on_session_stopped(self) -> None:
+        self._start_sess_btn.config(state=tk.NORMAL)
+        self._stop_sess_btn.config(state=tk.DISABLED)
+        self._session_id = None
+        self._log("■ Session ended.")
+
+    def _on_close(self) -> None:
+        if self._session_id and self.api_url and self.api_key:
+            try:
+                httpx.post(
+                    f"{self._base_url()}/session/end",
+                    json={"session_id": self._session_id},
+                    headers={"X-API-Key": self.api_key},
+                    timeout=5,
+                )
+            except Exception:
+                pass
+        if self.observer:
+            self.observer.stop()
+            self.observer.join()
+        self.root.destroy()
+
     # ---------------------------------------------------------------- Upload
 
     def upload_file(self, path: Path) -> None:
         """Called from background threads — all UI updates go through root.after."""
-        ok, msg = upload(self.api_url, self.api_key, path)
+        ok, msg = upload(self.api_url, self.api_key, path, session_id=self._session_id)
         if ok:
             state.mark_uploaded(path.name, self.uploaded)
             self.root.after(0, self._log, f"✓  {path.name}")
@@ -195,7 +301,8 @@ class App:
 
 def main() -> None:
     root = tk.Tk()
-    App(root)
+    app = App(root)
+    root.protocol("WM_DELETE_WINDOW", app._on_close)
     root.mainloop()
 
 
