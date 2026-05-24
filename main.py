@@ -216,7 +216,6 @@ class App:
             )
             if resp.status_code == 200:
                 data = resp.json()
-                self._session_id = data["session_id"]
                 self.root.after(0, self._on_session_started, data["session_id"])
             elif resp.status_code == 409:
                 data = resp.json()
@@ -232,6 +231,7 @@ class App:
             self.root.after(0, self._log, f"✗ Failed to start session: {e}")
 
     def _on_session_started(self, session_id: str) -> None:
+        self._session_id = session_id
         self._start_sess_btn.config(state=tk.DISABLED)
         self._stop_sess_btn.config(state=tk.NORMAL)
         self._log(f"▶ Session started: {session_id}")
@@ -260,7 +260,6 @@ class App:
     def _on_session_stopped(self) -> None:
         self._start_sess_btn.config(state=tk.NORMAL)
         self._stop_sess_btn.config(state=tk.DISABLED)
-        self._session_id = None
         self._log("■ Session ended.")
 
     def _on_close(self) -> None:
