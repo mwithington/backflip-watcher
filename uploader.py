@@ -7,7 +7,7 @@ import httpx
 _NO_RETRY = {401, 422}
 
 
-def upload(api_url: str, api_key: str, path: Path) -> tuple[bool, str]:
+def upload(api_url: str, api_key: str, path: Path, session_id: str | None = None) -> tuple[bool, str]:
     """Upload a replay file. Returns (ok, message). Retries once on 5xx / network error."""
     for attempt in range(2):
         try:
@@ -15,6 +15,7 @@ def upload(api_url: str, api_key: str, path: Path) -> tuple[bool, str]:
                 resp = httpx.post(
                     api_url,
                     files={"file": (path.name, f, "application/octet-stream")},
+                    data={"session_id": session_id} if session_id else None,
                     headers={"X-API-Key": api_key},
                     timeout=30,
                 )
