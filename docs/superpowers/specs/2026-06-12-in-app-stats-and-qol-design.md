@@ -39,8 +39,11 @@ a new watcher against an old bot shows "stats unavailable — update the bot."
 ### 1.1 Stats serializer
 
 New serialization functions (in `bot/stats.py` or alongside the dataclasses)
-converting `FilteredReplay` / `PlayerStats` / match metadata to a JSON-safe
-dict. Shape:
+converting replay data to a JSON-safe dict. Input is `ReplayData`-level
+metadata plus the `FilteredReplay` players — `FilteredReplay` alone lacks the
+match metadata. Note: `parse_replay` currently always yields
+`duration_seconds=None` (never computed), so that field is `null` in practice
+today; the serializer passes it through rather than fixing the parser. Shape:
 
 ```json
 {
@@ -67,6 +70,16 @@ dict. Shape:
 All player stat fields are nullable (parser produces `None` when network data
 is unavailable); the serializer passes `None` through as JSON `null`.
 
+Players are identified in this payload by `platform_id` only (the parser
+doesn't know players-table UUIDs). Clients needing a UUID — heatmap requests,
+matching the configured player — join against `GET /players` on
+`platform_id` (see 2.2).
+
+Supporting refactor: recomputing stats from stored `raw_json` (duplicate
+uploads, `GET .../stats`) requires splitting `parse_replay` so the
+JSON-dict → `ReplayData` conversion is callable without shelling out to
+rrrocket on a file. Plan 1 includes this extraction.
+
 ### 1.2 Enriched upload response
 
 `POST /replay` returns the serialized stats it already computes:
@@ -77,9 +90,19 @@ is unavailable); the serializer passes `None` through as JSON `null`.
   watcher can still display the game.
 
 `POST /replay` also accepts a new optional multipart field `alias` (see 1.3).
-If alias insertion conflicts, the upload still succeeds and the response
-includes `"alias_error": "name already taken"` — a duplicate name must not
-cost the user the replay.
+Alias failures never fail the upload; the response carries an `alias_error`
+string instead:
+
+- Name collision: `"alias_error": "name already taken"`.
+- Duplicate replay: the alias is not applied to the existing replay;
+  `"alias_error": "duplicate replay — alias not applied"`.
+
+If `_persist_replay` fails (or the cog isn't loaded), the response still
+returns the in-memory `stats` but with `"replay_id": null` — the watcher
+shows the game in Last Game and disables history-dependent actions for it.
+This requires `_persist_replay` to return the new replay id (it currently
+returns nothing) and the handler to detect persist failure instead of only
+logging it.
 
 ### 1.3 Replay aliases
 
@@ -99,17 +122,22 @@ cost the user the replay.
 ### 1.4 Read endpoints
 
 All under the existing aiohttp app, all requiring `X-API-Key` (same check as
-current handlers). Guild scope comes from the `GUILD_ID` env var, matching
-how `handle_session_start` resolves it.
+current handlers). Where a guild scope applies (replays, sessions), it comes
+from the `GUILD_ID` env var, matching how `handle_session_start` resolves it;
+the `players` table has no guild column, so `GET /players` is global.
+
+Identifier convention: every `player_id` parameter below is the
+players-table UUID (`players.id`). Handlers that need a platform id (heatmap)
+resolve UUID → `platform_id` internally.
 
 | Endpoint | Returns |
 |---|---|
 | `GET /players` | `{"players": [{"id", "name", "platform_id"}]}` — all known players, name-sorted |
-| `GET /replays?player_id=&session_id=&limit=` | `{"replays": [{"id", "alias", "map_name", "match_date", "team_0_score", "team_1_score", "winner", "session_id"}]}` newest first, default/max limit 50 |
+| `GET /replays?player_id=&session_id=&limit=` | `{"replays": [{"id", "alias", "map_name", "match_date", "team_0_score", "team_1_score", "winner", "session_id"}]}` newest first, default/max limit 50. When `player_id` is given, each row also includes `player_team` ("blue"/"orange", from `replay_players`) so the client can compute win/loss |
 | `GET /replays/{id_or_alias}/stats` | Same shape as upload `stats` (recomputed from stored `raw_json`) |
-| `GET /replays/{id_or_alias}/heatmap?player_id=` | PNG bytes (`image/png`); reuses `bot/heatmap.py` on stored `raw_json`. 404 if replay or player positioning data missing |
+| `GET /replays/{id_or_alias}/heatmap?player_id=` | PNG bytes (`image/png`); resolves the UUID to `platform_id`, then reuses `bot/heatmap.py` on stored `raw_json`. 404 if replay missing or player has no positioning data in it |
 | `GET /sessions?limit=` | `{"sessions": [{"id", "name", "started_at", "ended_at", "replay_count"}]}` newest first |
-| `GET /sessions/{id}/stats?player_id=` | Aggregates mirroring `/backflip session stats`: per-player totals/averages across the session's replays, plus win/loss record |
+| `GET /sessions/{id}/stats?player_id=` | Aggregates mirroring `/backflip session stats` for that single player: totals/averages across the session's replays plus win/loss record. `player_id` is **required** (422 if missing) — the Discord command's "default to invoker's linked player" has no HTTP equivalent |
 
 Error model for all: 401 bad key, 422 malformed input, 404 missing resource,
 409 conflict, 500 logged internal error. The heatmap endpoint returns JSON
@@ -150,6 +178,12 @@ config.py        # + player_id, player_name fields
 state.py         # unchanged
 ```
 
+The new `Config` fields get defaults (`player_id: str = ""`, etc.) —
+`config.load()` constructs `Config(**data)` and treats `TypeError` as "no
+config", so fields without defaults would silently discard every existing
+saved config. `config.save()` hardcodes the field list and is updated to
+write the new fields too.
+
 `api_client.py` exposes one function per endpoint
 (`upload_replay`, `start_session`, `end_session`, `get_players`,
 `get_replays`, `get_replay_stats`, `get_heatmap_png`, `get_sessions`,
@@ -177,13 +211,24 @@ Root window becomes a `ttk.Notebook` with five tabs:
   session when one is running) + player dropdown + Refresh button; shows
   `GET /sessions/{id}/stats` aggregates. No polling.
 - **History** — list from `GET /replays` filtered to the configured player
-  (alias, map, score, result, date). Row actions: View stats (opens the
-  Last Game-style rendering for that replay), Heatmap (switches to Heatmap
-  tab with that replay selected), Rename (prompt → `PATCH .../alias`).
+  (alias, map, score, result, date); result is computed client-side from
+  `winner` + `player_team`. When no player is configured yet, the list shows
+  all replays with the result column blank. Row actions: View stats (opens
+  the Last Game-style rendering for that replay), Heatmap (switches to
+  Heatmap tab with that replay selected), Rename (prompt →
+  `PATCH .../alias`).
 - **Heatmap** — replay context (set from History or defaulting to the last
   upload), player dropdown for that replay, fetch button; displays the PNG
   via Pillow `ImageTk`. **New dependency: Pillow** (added to
   requirements.txt and the PyInstaller build).
+
+**Bridging platform_id ↔ player UUID.** Stats payloads identify players by
+`platform_id`; UUID-taking endpoints (heatmap) and the configured player
+(stored as UUID) are bridged by joining against the cached `GET /players`
+list on `platform_id`. Players with `platform_id = null` (bots, parse
+misses) can't be mapped: they're excluded from the Heatmap tab's player
+dropdown, and Last Game's win/loss header falls back to neutral wording
+(final score only) if the configured player can't be matched in the payload.
 
 ### 2.3 Watcher-side error handling
 
@@ -221,10 +266,11 @@ manual behavior. No opt-out toggle in v1; Stop still works.
 - `upload()` keeps its single immediate retry. A final failure enqueues the
   file into a visible queue on the Watcher tab (`ttk.Treeview`: filename,
   attempts, last error, status).
-- Queue entries auto-retry with a 60-second delay between attempts, **max 3
-  total attempts** (the initial try counts as attempt 1). After attempt 3
-  fails, status becomes `failed — gave up`; the row offers **Retry** (resets
-  the counter) and **Dismiss**.
+- One queue "attempt" = one `upload()` call (which internally makes up to two
+  HTTP requests). Queue entries auto-retry with a 60-second delay between
+  attempts, **max 3 total attempts** (the initial `upload()` call counts as
+  attempt 1). After attempt 3 fails, status becomes `failed — gave up`; the
+  row offers **Retry** (resets the counter) and **Dismiss**.
 - Permanent errors (401, 422) skip auto-retry and go straight to `failed`.
 - Queue state is a pure-Python state machine (attempt counting,
   permanent-error short-circuit, max-3 cap) tested without tkinter.
@@ -233,17 +279,31 @@ manual behavior. No opt-out toggle in v1; Stop still works.
 
 ### 3.3 Update check
 
-- CI stamps a version into the EXE: the build workflow writes `version.py`
-  (from the git tag or run number) before PyInstaller runs; the app shows it
-  in the title bar.
-- On launch, a background thread calls
-  `GET https://api.github.com/repos/<owner>/backflip-watcher/releases/latest`
-  (unauthenticated). If the latest tag is newer than the baked-in version
-  (semver-ish comparison, unit-tested), the Watcher tab shows a non-blocking
-  banner: `Update available: vX.Y — Download`, where Download opens the
-  release page via `webbrowser.open()`.
+The current release process is incompatible with an update check: CI
+publishes every master build to a single rolling release with fixed
+`tag_name: latest` and `prerelease: true`, and GitHub's `/releases/latest`
+endpoint excludes prereleases (it would 404 today). The release process
+changes as part of this feature:
+
+- **CI versioning:** the build workflow derives the version
+  `1.<github.run_number>`, writes `version.py`
+  (`__version__ = "1.<run_number>"`) before PyInstaller runs, and publishes a
+  **versioned, non-prerelease** release tagged `v1.<run_number>` instead of
+  the rolling `latest` release (the existing `latest` release/tag is
+  retired). The release body keeps the current setup instructions. The app
+  shows the version in its title bar. A default `version.py` with
+  `__version__ = "0.0"` is committed so dev runs outside CI work; `0.0`
+  always compares older, which is harmless.
+- **Check:** on launch, a background thread calls
+  `GET https://api.github.com/repos/mwithington/backflip-watcher/releases/latest`
+  (unauthenticated). The tag is compared numerically after stripping the
+  leading `v` (`1.<run_number>` components; comparison unit-tested). If
+  newer, the Watcher tab shows a non-blocking banner:
+  `Update available: v1.N — Download`, where Download opens the release page
+  via `webbrowser.open()`.
 - No self-updating EXE in v1 (running EXEs can't self-overwrite on Windows).
-- All check failures (offline, rate limit, bad JSON) are silent.
+- All check failures (offline, rate limit, bad JSON, no releases yet) are
+  silent.
 
 ---
 
