@@ -125,6 +125,10 @@ All under the existing aiohttp app, all requiring `X-API-Key` (same check as
 current handlers). Where a guild scope applies (replays, sessions), it comes
 from the `GUILD_ID` env var, matching how `handle_session_start` resolves it;
 the `players` table has no guild column, so `GET /players` is global.
+Note: `handle_replay` persists `replays.guild_id` from the auto-post
+channel's guild, not from `GUILD_ID` — identical in this single-guild
+deployment; reads should scope the same way writes resolve it to keep the
+invariant.
 
 Identifier convention: every `player_id` parameter below is the
 players-table UUID (`players.id`). Handlers that need a platform id (heatmap)
@@ -219,16 +223,20 @@ Root window becomes a `ttk.Notebook` with five tabs:
   `PATCH .../alias`).
 - **Heatmap** — replay context (set from History or defaulting to the last
   upload), player dropdown for that replay, fetch button; displays the PNG
-  via Pillow `ImageTk`. **New dependency: Pillow** (added to
-  requirements.txt and the PyInstaller build).
+  via Pillow `ImageTk`. **New dependency: Pillow** — added to
+  requirements.txt *and* to the hardcoded `pip install` line in
+  `.github/workflows/build.yml`, or the EXE ships without it.
 
 **Bridging platform_id ↔ player UUID.** Stats payloads identify players by
 `platform_id`; UUID-taking endpoints (heatmap) and the configured player
 (stored as UUID) are bridged by joining against the cached `GET /players`
 list on `platform_id`. Players with `platform_id = null` (bots, parse
 misses) can't be mapped: they're excluded from the Heatmap tab's player
-dropdown, and Last Game's win/loss header falls back to neutral wording
-(final score only) if the configured player can't be matched in the payload.
+dropdown (exclusion rule: any player with no match in the cached
+`GET /players` list), and Last Game's win/loss header falls back to neutral
+wording (final score only) if the configured player can't be matched in the
+payload. The top-level `replay_id` in the upload response is the
+authoritative one for the watcher; the copy inside `stats` is informational.
 
 ### 2.3 Watcher-side error handling
 
