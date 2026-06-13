@@ -3,16 +3,15 @@ import sys
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, scrolledtext
+from tkinter import filedialog, scrolledtext, ttk
 from urllib.parse import urlparse, urlunparse
 
-import httpx
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
 import config as cfg
 import state
-from uploader import upload
+from api_client import ApiClient
 
 DEFAULT_REPLAY_DIR = (
     Path.home()
@@ -65,6 +64,8 @@ class App:
         self.api_key = ""
         self.watch_dir = ""
         self._session_id: str | None = None
+        self.client: ApiClient | None = None
+        self._last_stats = None
         self._build_ui()
         self._load_saved_config()
 
@@ -72,7 +73,12 @@ class App:
 
     def _build_ui(self) -> None:
         pad = {"padx": 6, "pady": 4}
-        f = tk.Frame(self.root, padx=12, pady=10)
+
+        self.notebook = ttk.Notebook(self.root)
+        self.notebook.pack(fill=tk.BOTH, expand=True)
+        watcher_tab = tk.Frame(self.notebook)
+        self.notebook.add(watcher_tab, text="Watcher")
+        f = tk.Frame(watcher_tab, padx=12, pady=10)
         f.pack(fill=tk.BOTH, expand=True)
 
         tk.Label(f, text="Replay folder:").grid(row=0, column=0, sticky="w", **pad)
@@ -143,6 +149,10 @@ class App:
         elif DEFAULT_REPLAY_DIR.exists():
             self._dir_var.set(str(DEFAULT_REPLAY_DIR))
 
+    def _refresh_client(self) -> None:
+        if self.api_url and self.api_key:
+            self.client = ApiClient(self._base_url(), self.api_key)
+
     # ---------------------------------------------------------------- Actions
 
     def _start(self) -> None:
@@ -162,6 +172,7 @@ class App:
         self.api_key   = api_key
         self.watch_dir = watch_dir
         self.uploaded  = state.load()
+        self._refresh_client()
 
         threading.Thread(target=self._catchup, daemon=True).start()
 
@@ -196,6 +207,16 @@ class App:
         self._stop_btn.config(state=tk.DISABLED)
         self._log("■  Stopped.")
 
+    # ---------------------------------------------------------- run_async
+
+    def run_async(self, fn, on_done=None):
+        """Run fn() in a daemon thread; deliver its return value to on_done on the UI thread."""
+        def worker():
+            result = fn()
+            if on_done is not None:
+                self.root.after(0, on_done, result)
+        threading.Thread(target=worker, daemon=True).start()
+
     # ---------------------------------------------------------- Session actions
 
     def _start_session(self) -> None:
@@ -206,29 +227,14 @@ class App:
         threading.Thread(target=self._do_start_session, args=(name,), daemon=True).start()
 
     def _do_start_session(self, name: str) -> None:
-        try:
-            body = {"name": name} if name else {}
-            resp = httpx.post(
-                f"{self._base_url()}/session/start",
-                json=body,
-                headers={"X-API-Key": self.api_key},
-                timeout=10,
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                self.root.after(0, self._on_session_started, data["session_id"])
-            elif resp.status_code == 409:
-                data = resp.json()
-                sid = data.get("session_id", "")
-                if sid:
-                    msg = f"✗ Session already active: {sid} — end it first via /backflip session end {sid} in Discord"
-                else:
-                    msg = f"✗ {data.get('error', 'conflict')}"
-                self.root.after(0, self._log, msg)
-            else:
-                self.root.after(0, self._log, f"✗ Failed to start session: HTTP {resp.status_code}")
-        except Exception as e:
-            self.root.after(0, self._log, f"✗ Failed to start session: {e}")
+        if self.client is None:
+            self.root.after(0, self._log, "✗ Save settings first before starting a session.")
+            return
+        ok, data = self.client.start_session(name)
+        if ok:
+            self.root.after(0, self._on_session_started, data["session_id"])
+        else:
+            self.root.after(0, self._log, f"✗ Failed to start session: {data}")
 
     def _on_session_started(self, session_id: str) -> None:
         self._session_id = session_id
@@ -242,20 +248,14 @@ class App:
         threading.Thread(target=self._do_stop_session, args=(self._session_id,), daemon=True).start()
 
     def _do_stop_session(self, session_id: str) -> None:
-        try:
-            resp = httpx.post(
-                f"{self._base_url()}/session/end",
-                json={"session_id": session_id},
-                headers={"X-API-Key": self.api_key},
-                timeout=10,
-            )
-            if resp.status_code == 200:
-                self._session_id = None
-                self.root.after(0, self._on_session_stopped)
-            else:
-                self.root.after(0, self._log, f"✗ Failed to end session: HTTP {resp.status_code}")
-        except Exception as e:
-            self.root.after(0, self._log, f"✗ Failed to end session: {e}")
+        if self.client is None:
+            return
+        ok, data = self.client.end_session(session_id)
+        if ok:
+            self._session_id = None
+            self.root.after(0, self._on_session_stopped)
+        else:
+            self.root.after(0, self._log, f"✗ Failed to end session: {data}")
 
     def _on_session_stopped(self) -> None:
         self._start_sess_btn.config(state=tk.NORMAL)
@@ -263,14 +263,9 @@ class App:
         self._log("■ Session ended.")
 
     def _on_close(self) -> None:
-        if self._session_id and self.api_url and self.api_key:
+        if self._session_id and self.client is not None:
             try:
-                httpx.post(
-                    f"{self._base_url()}/session/end",
-                    json={"session_id": self._session_id},
-                    headers={"X-API-Key": self.api_key},
-                    timeout=5,
-                )
+                self.client.end_session(self._session_id)
             except Exception:
                 pass
         if self.observer:
@@ -282,12 +277,16 @@ class App:
 
     def upload_file(self, path: Path) -> None:
         """Called from background threads — all UI updates go through root.after."""
-        ok, msg = upload(self.api_url, self.api_key, path, session_id=self._session_id)
+        if self.client is None:
+            self.root.after(0, self._log, f"✗  {path.name} — settings not saved")
+            return
+        ok, result = self.client.upload_replay(path, session_id=self._session_id, alias=None)
         if ok:
             state.mark_uploaded(path.name, self.uploaded)
             self.root.after(0, self._log, f"✓  {path.name}")
+            self._last_stats = result.get("stats") if isinstance(result, dict) else None
         else:
-            self.root.after(0, self._log, f"✗  {path.name} — {msg}")
+            self.root.after(0, self._log, f"✗  {path.name} — {result}")
 
     # ---------------------------------------------------------------- Logging
 
