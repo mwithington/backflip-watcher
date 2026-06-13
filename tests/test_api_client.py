@@ -141,3 +141,52 @@ def test_end_session_failure():
     ok, msg = _client(handler).end_session("s1")
     assert ok is False
     assert "internal" in msg.lower()
+
+
+def test_get_players():
+    def handler(request):
+        assert request.url.path == "/players"
+        return httpx.Response(200, json={"players": [
+            {"id": "u1", "name": "Withy", "platform_id": "steam-1"}]})
+    ok, players = _client(handler).get_players()
+    assert ok is True
+    assert players[0]["name"] == "Withy"
+
+
+def test_get_sessions():
+    def handler(request):
+        assert request.url.path == "/sessions"
+        return httpx.Response(200, json={"sessions": [
+            {"id": "s1", "name": "friday", "replay_count": 4}]})
+    ok, sessions = _client(handler).get_sessions()
+    assert ok is True
+    assert sessions[0]["replay_count"] == 4
+
+
+def test_get_replays_passes_filters():
+    seen = {}
+    def handler(request):
+        assert request.url.path == "/replays"
+        seen["player"] = request.url.params.get("player_id")
+        seen["session"] = request.url.params.get("session_id")
+        return httpx.Response(200, json={"replays": [{"id": "r1", "alias": None}]})
+    ok, replays = _client(handler).get_replays(player_id="u1", session_id="s1")
+    assert ok is True
+    assert seen == {"player": "u1", "session": "s1"}
+
+
+def test_get_replays_omits_empty_filters():
+    def handler(request):
+        assert "player_id" not in request.url.params
+        assert "session_id" not in request.url.params
+        return httpx.Response(200, json={"replays": []})
+    ok, _ = _client(handler).get_replays()
+    assert ok is True
+
+
+def test_get_players_error():
+    def handler(request):
+        return httpx.Response(500, json={"error": "internal error"})
+    ok, msg = _client(handler).get_players()
+    assert ok is False
+    assert "internal" in msg.lower()

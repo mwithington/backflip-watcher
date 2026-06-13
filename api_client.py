@@ -109,3 +109,33 @@ class ApiClient:
         if resp.status_code == 200:
             return True, resp.json()
         return False, self._error_text(resp)
+
+    # ---- list endpoints ----------------------------------------------------
+
+    def _get_json(self, path: str, *, params: dict | None = None,
+                  key: str | None = None) -> tuple[bool, object]:
+        try:
+            resp = self._send("GET", path, timeout=15, params=params or None)
+        except Exception as e:
+            return False, str(e)
+        if resp.status_code != 200:
+            return False, self._error_text(resp)
+        try:
+            body = resp.json()
+        except Exception:
+            return False, "invalid response from server"
+        return True, (body.get(key, []) if key else body)
+
+    def get_players(self) -> tuple[bool, object]:
+        return self._get_json("/players", key="players")
+
+    def get_sessions(self) -> tuple[bool, object]:
+        return self._get_json("/sessions", key="sessions")
+
+    def get_replays(self, *, player_id: str = "", session_id: str = "") -> tuple[bool, object]:
+        params = {}
+        if player_id:
+            params["player_id"] = player_id
+        if session_id:
+            params["session_id"] = session_id
+        return self._get_json("/replays", params=params, key="replays")
