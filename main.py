@@ -314,12 +314,14 @@ class App:
             return
         ok, data = self.client.end_session(session_id)
         if ok:
-            self._session_id = None
+            # Mutate session state on the UI thread (mirrors the session-start
+            # path) so upload threads never read a half-updated _session_id.
             self.root.after(0, self._on_session_stopped)
         else:
             self.root.after(0, self._log, f"✗ Failed to end session: {data}")
 
     def _on_session_stopped(self) -> None:
+        self._session_id = None
         self._start_sess_btn.config(state=tk.NORMAL)
         self._stop_sess_btn.config(state=tk.DISABLED)
         self._log("■ Session ended.")

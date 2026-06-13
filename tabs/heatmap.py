@@ -30,7 +30,10 @@ class HeatmapTab:
         self._replay_id = replay_id
         self._id_by_name = {p["name"]: p["id"] for p in players}
         self._player["values"] = list(self._id_by_name)
-        self._status.config(text="Pick a player and click Generate.")
+        if not self._id_by_name:
+            self._status.config(text="No players loaded — Save & Start on the Watcher tab first.")
+        else:
+            self._status.config(text="Pick a player and click Generate.")
 
     def _generate(self):
         name = self._player.get()
