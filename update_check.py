@@ -2,6 +2,7 @@
 """Pure version handling + GitHub-release fetch for the update check.
 No tkinter. All failures are soft (None / False) — the update check must
 never interrupt the app."""
+import httpx
 
 
 def parse_version(tag) -> tuple[int, ...] | None:
@@ -24,3 +25,22 @@ def is_newer(latest_tag: str, current: str) -> bool:
     if a is None or b is None:
         return False
     return a > b
+
+
+RELEASES_URL = "https://api.github.com/repos/mwithington/backflip-watcher/releases/latest"
+
+
+def fetch_latest_release(*, client: httpx.Client | None = None) -> tuple[str | None, str | None]:
+    """GET the latest non-prerelease release. Returns (tag_name, html_url),
+    or (None, None) on any failure (offline, rate-limited, 404, bad JSON)."""
+    try:
+        if client is not None:
+            resp = client.get(RELEASES_URL)
+        else:
+            resp = httpx.get(RELEASES_URL, timeout=10)
+        if resp.status_code != 200:
+            return None, None
+        body = resp.json()
+        return body.get("tag_name"), body.get("html_url")
+    except Exception:
+        return None, None

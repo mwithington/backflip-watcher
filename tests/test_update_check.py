@@ -41,3 +41,41 @@ def test_is_newer_false_on_unparseable():
 def test_is_newer_dev_version_always_updates():
     # The committed default "0.0" must compare older than any real release.
     assert is_newer("v1.1", "0.0") is True
+
+
+import httpx
+
+from update_check import fetch_latest_release, RELEASES_URL
+
+
+def _client(handler):
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_fetch_latest_release_returns_tag_and_url():
+    def handler(request):
+        assert str(request.url) == RELEASES_URL
+        return httpx.Response(200, json={"tag_name": "v1.42",
+                                         "html_url": "https://example/releases/v1.42"})
+    tag, url = fetch_latest_release(client=_client(handler))
+    assert tag == "v1.42"
+    assert url == "https://example/releases/v1.42"
+
+
+def test_fetch_latest_release_404_returns_none():
+    def handler(request):
+        return httpx.Response(404, json={"message": "Not Found"})
+    assert fetch_latest_release(client=_client(handler)) == (None, None)
+
+
+def test_fetch_latest_release_network_error_returns_none():
+    def handler(request):
+        raise httpx.ConnectError("offline")
+    assert fetch_latest_release(client=_client(handler)) == (None, None)
+
+
+def test_fetch_latest_release_malformed_json_returns_none():
+    def handler(request):
+        return httpx.Response(200, content=b"not json",
+                              headers={"Content-Type": "application/json"})
+    assert fetch_latest_release(client=_client(handler)) == (None, None)
