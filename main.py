@@ -12,6 +12,7 @@ from watchdog.observers import Observer
 import config as cfg
 import state
 from api_client import ApiClient
+from tabs.last_game import LastGameTab
 
 DEFAULT_REPLAY_DIR = (
     Path.home()
@@ -82,6 +83,8 @@ class App:
         self.notebook.pack(fill=tk.BOTH, expand=True)
         watcher_tab = tk.Frame(self.notebook)
         self.notebook.add(watcher_tab, text="Watcher")
+        self.last_game = LastGameTab(self.notebook, self)
+        self.notebook.add(self.last_game.frame, text="Last Game")
         f = tk.Frame(watcher_tab, padx=12, pady=10)
         f.pack(fill=tk.BOTH, expand=True)
 
@@ -338,6 +341,7 @@ class App:
             if alias:
                 self.root.after(0, self._alias_var.set, "")  # one replay only
             self._last_stats = result.get("stats") if isinstance(result, dict) else None
+            self.root.after(0, self.last_game.show_stats, result.get("stats") if isinstance(result, dict) else None)
             if isinstance(result, dict) and result.get("alias_error"):
                 self.root.after(0, self._log, f"✗ alias: {result['alias_error']}")
         else:
