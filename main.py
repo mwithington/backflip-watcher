@@ -66,6 +66,10 @@ class App:
         self._session_id: str | None = None
         self.client: ApiClient | None = None
         self._last_stats = None
+        self.players: list[dict] = []
+        self._player_id_by_name: dict[str, str] = {}
+        self._saved_player_id = ""
+        self._saved_player_name = ""
         self._build_ui()
         self._load_saved_config()
 
@@ -114,8 +118,19 @@ class App:
         )
         self._stop_sess_btn.pack(side=tk.LEFT)
 
+        tk.Label(f, text="Player:").grid(row=4, column=0, sticky="w", **pad)
+        self._player_var = tk.StringVar()
+        self._player_combo = ttk.Combobox(f, textvariable=self._player_var,
+                                          state="readonly", width=24)
+        self._player_combo.grid(row=4, column=1, sticky="w", **pad)
+        self._player_combo.bind("<<ComboboxSelected>>", self._on_player_selected)
+
+        tk.Label(f, text="Name next replay:").grid(row=5, column=0, sticky="w", **pad)
+        self._alias_var = tk.StringVar()
+        tk.Entry(f, textvariable=self._alias_var, width=24).grid(row=5, column=1, sticky="w", **pad)
+
         btn_row = tk.Frame(f)
-        btn_row.grid(row=4, column=0, columnspan=3, pady=6)
+        btn_row.grid(row=6, column=0, columnspan=3, pady=6)
         self._start_btn = tk.Button(
             btn_row, text="Save & Start", command=self._start, width=14
         )
@@ -128,7 +143,7 @@ class App:
         self._log_area = scrolledtext.ScrolledText(
             f, width=62, height=14, state=tk.DISABLED
         )
-        self._log_area.grid(row=5, column=0, columnspan=3, pady=(6, 0))
+        self._log_area.grid(row=7, column=0, columnspan=3, pady=(6, 0))
 
     def _base_url(self) -> str:
         p = urlparse(self.api_url)
@@ -146,12 +161,43 @@ class App:
             self._dir_var.set(conf.watch_dir)
             self._url_var.set(conf.api_url)
             self._key_var.set(conf.api_key)
+            self._saved_player_id = conf.player_id
+            self._saved_player_name = conf.player_name
         elif DEFAULT_REPLAY_DIR.exists():
             self._dir_var.set(str(DEFAULT_REPLAY_DIR))
 
     def _refresh_client(self) -> None:
         if self.api_url and self.api_key:
             self.client = ApiClient(self._base_url(), self.api_key)
+
+    def _load_players(self) -> None:
+        if self.client is None:
+            return
+        self.run_async(self.client.get_players, self._on_players)
+
+    def _on_players(self, result) -> None:
+        ok, players = result
+        if not ok or not isinstance(players, list):
+            return
+        self.players = players
+        self._player_id_by_name = {p["name"]: p["id"] for p in players}
+        self._player_combo["values"] = list(self._player_id_by_name)
+        # pre-select the saved player
+        if self._player_var.get() == "" and self._saved_player_name:
+            if self._saved_player_name in self._player_id_by_name:
+                self._player_var.set(self._saved_player_name)
+
+    def _on_player_selected(self, _event=None) -> None:
+        name = self._player_var.get()
+        pid = self._player_id_by_name.get(name, "")
+        self._saved_player_id, self._saved_player_name = pid, name
+        cfg.save(cfg.Config(
+            watch_dir=self._dir_var.get().strip(),
+            api_url=self._url_var.get().strip(),
+            api_key=self._key_var.get().strip(),
+            player_id=pid, player_name=name,
+        ))
+        self._log(f"Player set: {name}")
 
     # ---------------------------------------------------------------- Actions
 
@@ -167,12 +213,16 @@ class App:
             self._log(f"✗ Folder not found: {watch_dir}")
             return
 
-        cfg.save(cfg.Config(watch_dir=watch_dir, api_url=api_url, api_key=api_key))
+        cfg.save(cfg.Config(
+            watch_dir=watch_dir, api_url=api_url, api_key=api_key,
+            player_id=self._saved_player_id, player_name=self._saved_player_name,
+        ))
         self.api_url   = api_url
         self.api_key   = api_key
         self.watch_dir = watch_dir
         self.uploaded  = state.load()
         self._refresh_client()
+        self._load_players()
 
         threading.Thread(target=self._catchup, daemon=True).start()
 
@@ -280,11 +330,16 @@ class App:
         if self.client is None:
             self.root.after(0, self._log, f"✗  {path.name} — settings not saved")
             return
-        ok, result = self.client.upload_replay(path, session_id=self._session_id, alias=None)
+        alias = self._alias_var.get().strip() or None
+        ok, result = self.client.upload_replay(path, session_id=self._session_id, alias=alias)
         if ok:
             state.mark_uploaded(path.name, self.uploaded)
             self.root.after(0, self._log, f"✓  {path.name}")
+            if alias:
+                self.root.after(0, self._alias_var.set, "")  # one replay only
             self._last_stats = result.get("stats") if isinstance(result, dict) else None
+            if isinstance(result, dict) and result.get("alias_error"):
+                self.root.after(0, self._log, f"✗ alias: {result['alias_error']}")
         else:
             self.root.after(0, self._log, f"✗  {path.name} — {result}")
 
