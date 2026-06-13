@@ -139,3 +139,32 @@ class ApiClient:
         if session_id:
             params["session_id"] = session_id
         return self._get_json("/replays", params=params, key="replays")
+
+    def get_replay_stats(self, id_or_alias: str) -> tuple[bool, object]:
+        return self._get_json(f"/replays/{id_or_alias}/stats")
+
+    def get_session_stats(self, session_id: str, player_id: str) -> tuple[bool, object]:
+        return self._get_json(f"/sessions/{session_id}/stats",
+                              params={"player_id": player_id})
+
+    def set_alias(self, replay_id: str, alias: str | None) -> tuple[bool, object]:
+        """PATCH /replays/{id}/alias. alias=None clears it."""
+        try:
+            resp = self._send("PATCH", f"/replays/{replay_id}/alias",
+                              timeout=10, json={"alias": alias})
+        except Exception as e:
+            return False, str(e)
+        if resp.status_code == 200:
+            return True, resp.json()
+        return False, self._error_text(resp)
+
+    def get_heatmap(self, id_or_alias: str, player_id: str) -> tuple[bool, bytes | str]:
+        """GET /replays/{id}/heatmap?player_id=. (True, png_bytes) or (False, error)."""
+        try:
+            resp = self._send("GET", f"/replays/{id_or_alias}/heatmap",
+                              timeout=30, params={"player_id": player_id})
+        except Exception as e:
+            return False, str(e)
+        if resp.status_code == 200 and resp.headers.get("Content-Type", "").startswith("image/png"):
+            return True, resp.content
+        return False, self._error_text(resp)

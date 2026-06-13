@@ -190,3 +190,76 @@ def test_get_players_error():
     ok, msg = _client(handler).get_players()
     assert ok is False
     assert "internal" in msg.lower()
+
+
+def test_get_replay_stats():
+    def handler(request):
+        assert request.url.path == "/replays/r1/stats"
+        return httpx.Response(200, json={"replay_id": "r1", "winner": "blue", "players": []})
+    ok, stats = _client(handler).get_replay_stats("r1")
+    assert ok is True
+    assert stats["winner"] == "blue"
+
+
+def test_get_session_stats_requires_player():
+    seen = {}
+    def handler(request):
+        assert request.url.path == "/sessions/s1/stats"
+        seen["player"] = request.url.params.get("player_id")
+        return httpx.Response(200, json={"replay_count": 3, "stats": {}})
+    ok, body = _client(handler).get_session_stats("s1", "u1")
+    assert ok is True
+    assert seen["player"] == "u1"
+    assert body["replay_count"] == 3
+
+
+def test_set_alias():
+    seen = {}
+    def handler(request):
+        assert request.method == "PATCH"
+        assert request.url.path == "/replays/r1/alias"
+        import json as _j
+        seen["alias"] = _j.loads(request.content)["alias"]
+        return httpx.Response(200, json={"ok": True, "alias": "clutch"})
+    ok, body = _client(handler).set_alias("r1", "clutch")
+    assert ok is True
+    assert seen["alias"] == "clutch"
+
+
+def test_set_alias_clear_sends_null():
+    seen = {}
+    def handler(request):
+        import json as _j
+        seen["alias"] = _j.loads(request.content)["alias"]
+        return httpx.Response(200, json={"ok": True, "alias": None})
+    ok, _ = _client(handler).set_alias("r1", None)
+    assert ok is True
+    assert seen["alias"] is None
+
+
+def test_set_alias_409():
+    def handler(request):
+        return httpx.Response(409, json={"error": "alias already taken"})
+    ok, msg = _client(handler).set_alias("r1", "dup")
+    assert ok is False
+    assert "taken" in msg.lower()
+
+
+def test_get_heatmap_returns_png_bytes():
+    png = b"\x89PNG\r\n\x1a\n" + b"rest"
+    def handler(request):
+        assert request.url.path == "/replays/r1/heatmap"
+        assert request.url.params.get("player_id") == "u1"
+        return httpx.Response(200, content=png, headers={"Content-Type": "image/png"})
+    ok, data = _client(handler).get_heatmap("r1", "u1")
+    assert ok is True
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_get_heatmap_json_error_is_surfaced():
+    def handler(request):
+        return httpx.Response(404, json={"error": "no positioning data for this player"},
+                              headers={"Content-Type": "application/json"})
+    ok, msg = _client(handler).get_heatmap("r1", "u1")
+    assert ok is False
+    assert "positioning" in msg.lower()
