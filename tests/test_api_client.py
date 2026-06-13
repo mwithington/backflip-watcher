@@ -124,6 +124,7 @@ def test_start_session_409_returns_error_with_existing_id():
     ok, data = _client(handler).start_session("x")
     assert ok is False
     assert "old" in data
+    assert "session end" in data  # actionable Discord hint preserved
 
 
 def test_end_session_ok():

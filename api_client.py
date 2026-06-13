@@ -96,6 +96,9 @@ class ApiClient:
                 body = {}
             sid = body.get("session_id", "")
             base = body.get("error", "conflict")
+            if base == "active session already exists" and sid:
+                return False, (f"session already active: {sid} — end it first via "
+                               f"/backflip session end {sid} in Discord")
             return False, f"{base} ({sid})" if sid else base
         return False, self._error_text(resp)
 
