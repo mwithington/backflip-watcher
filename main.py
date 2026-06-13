@@ -13,6 +13,7 @@ import config as cfg
 import state
 from version import __version__
 from api_client import ApiClient
+from retry_queue import RetryQueue
 from tabs.heatmap import HeatmapTab
 from tabs.history import HistoryTab
 from tabs.last_game import LastGameTab
@@ -76,8 +77,10 @@ class App:
         self._saved_player_id = ""
         self._saved_player_name = ""
         self._release_url = ""
+        self.retry_queue = RetryQueue()
         self._build_ui()
         self._load_saved_config()
+        self._start_retry_timer()
 
     # ------------------------------------------------------------------ UI
 
@@ -166,6 +169,20 @@ class App:
                                      command=self._open_release)
         self._update_btn.pack(side=tk.LEFT)
         # gridded later by _on_update_check at row 8 (below the log at row 7)
+
+        tk.Label(f, text="Failed uploads:").grid(row=9, column=0, sticky="w", **pad)
+        self._retry_tree = ttk.Treeview(
+            f, columns=("file", "attempts", "status", "error"),
+            show="headings", height=4,
+        )
+        for c, w in (("file", 150), ("attempts", 60), ("status", 90), ("error", 180)):
+            self._retry_tree.heading(c, text=c.title())
+            self._retry_tree.column(c, width=w)
+        self._retry_tree.grid(row=10, column=0, columnspan=3, sticky="ew", **pad)
+        retry_btns = tk.Frame(f)
+        retry_btns.grid(row=11, column=0, columnspan=3, sticky="w")
+        tk.Button(retry_btns, text="Retry", command=self._retry_selected).pack(side=tk.LEFT, padx=2)
+        tk.Button(retry_btns, text="Dismiss", command=self._dismiss_selected).pack(side=tk.LEFT)
 
     def _base_url(self) -> str:
         p = urlparse(self.api_url)
@@ -298,6 +315,15 @@ class App:
         if self._release_url:
             webbrowser.open(self._release_url)
 
+    # -------------------------------------------------- Retry queue rendering
+
+    def _refresh_retry_tree(self) -> None:
+        self._retry_tree.delete(*self._retry_tree.get_children())
+        for it in self.retry_queue.items():
+            status = "failed — gave up" if it.status == "failed" else f"retry {it.attempts}/3"
+            self._retry_tree.insert("", tk.END, iid=str(it.id),
+                                    values=(it.name, it.attempts, status, it.last_error))
+
     # ---------------------------------------------------------- run_async
 
     def run_async(self, fn, on_done=None):
@@ -386,7 +412,9 @@ class App:
                 self.root.after(0, self._log, f"✗ alias: {result['alias_error']}")
         else:
             err = result.get("error", "upload failed") if isinstance(result, dict) else str(result)
+            permanent = bool(result.get("permanent")) if isinstance(result, dict) else False
             self.root.after(0, self._log, f"✗  {path.name} — {err}")
+            self.root.after(0, self._enqueue_failure, path, err, permanent)
 
     # ---------------------------------------------------------------- Logging
 
@@ -395,6 +423,71 @@ class App:
         self._log_area.insert(tk.END, msg + "\n")
         self._log_area.see(tk.END)
         self._log_area.config(state=tk.DISABLED)
+
+    # ---------------------------------------------------------- Retry queue
+
+    def _enqueue_failure(self, path, err, permanent) -> None:
+        import time
+        item = self.retry_queue.enqueue(path, err, permanent)
+        if item.status == "pending":
+            self._retry_next[item.id] = time.monotonic() + 60
+        self._refresh_retry_tree()
+
+    def _start_retry_timer(self) -> None:
+        self._retry_next = {}  # item id -> monotonic seconds when it may retry next
+        self._retry_tick()
+
+    def _retry_tick(self) -> None:
+        import time
+        now = time.monotonic()
+        for it in self.retry_queue.pending():
+            due = self._retry_next.get(it.id, 0)
+            if now >= due:
+                self._retry_next[it.id] = now + 60
+                self._do_retry(it)
+        self.root.after(5000, self._retry_tick)  # poll every 5s; per-item gate is 60s
+
+    def _do_retry(self, item) -> None:
+        if self.client is None:
+            return
+        def work():
+            # alias=None on retries: the "name next replay" entry was consumed
+            # (and cleared) by the original upload; a retry must not re-tag.
+            return self.client.upload_replay(item.path, session_id=self._session_id, alias=None)
+        self.run_async(work, lambda res: self._on_retry_result(item, res))
+
+    def _on_retry_result(self, item, result) -> None:
+        ok, payload = result
+        if ok:
+            state.mark_uploaded(item.path.name, self.uploaded)
+            self.retry_queue.record_result(item, ok=True)
+            self._log(f"✓  {item.name} (retried)")
+        else:
+            err = payload.get("error", "upload failed") if isinstance(payload, dict) else str(payload)
+            permanent = bool(payload.get("permanent")) if isinstance(payload, dict) else False
+            self.retry_queue.record_result(item, ok=False, error=err, permanent=permanent)
+        self._refresh_retry_tree()
+
+    def _selected_retry_item(self):
+        sel = self._retry_tree.selection()
+        if not sel:
+            return None
+        return self.retry_queue.get(int(sel[0]))
+
+    def _retry_selected(self) -> None:
+        item = self._selected_retry_item()
+        if item is None:
+            return
+        self.retry_queue.reset(item)
+        self._retry_next.pop(item.id, None)  # eligible immediately
+        self._refresh_retry_tree()
+
+    def _dismiss_selected(self) -> None:
+        item = self._selected_retry_item()
+        if item is None:
+            return
+        self.retry_queue.dismiss(item)
+        self._refresh_retry_tree()
 
 
 def main() -> None:
