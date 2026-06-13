@@ -13,7 +13,10 @@ def platform_id_for(players: list[dict], player_id: str) -> str | None:
 
 
 def result_for_team(winner: str | None, team: str | None) -> str | None:
-    """WIN/LOSS/DRAW for a player on `team`, or None if team is unknown."""
+    """WIN/LOSS/DRAW for a player on `team`, or None if team is unknown.
+
+    The API uses winner=None to mean a true draw (regulation tie with no OT
+    winner), so None maps to DRAW, not "undetermined"."""
     if not team:
         return None
     if winner is None:

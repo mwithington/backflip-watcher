@@ -50,3 +50,4 @@ def test_load_old_config_without_player_fields(tmp_path):
     loaded = cfg.load(p)
     assert loaded is not None
     assert loaded.player_id == ""
+    assert loaded.player_name == ""
