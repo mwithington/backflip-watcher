@@ -75,6 +75,7 @@ class App:
         self._player_id_by_name: dict[str, str] = {}
         self._saved_player_id = ""
         self._saved_player_name = ""
+        self._release_url = ""
         self._build_ui()
         self._load_saved_config()
 
@@ -157,6 +158,14 @@ class App:
             f, width=62, height=14, state=tk.DISABLED
         )
         self._log_area.grid(row=7, column=0, columnspan=3, pady=(6, 0))
+
+        self._update_banner = tk.Frame(f)
+        self._update_label = tk.Label(self._update_banner, fg="#0a58ca")
+        self._update_label.pack(side=tk.LEFT, padx=(0, 8))
+        self._update_btn = tk.Button(self._update_banner, text="Download",
+                                     command=self._open_release)
+        self._update_btn.pack(side=tk.LEFT)
+        # gridded later by _on_update_check at row 8 (below the log at row 7)
 
     def _base_url(self) -> str:
         p = urlparse(self.api_url)
@@ -270,6 +279,25 @@ class App:
         self._stop_btn.config(state=tk.DISABLED)
         self._log("■  Stopped.")
 
+    # ---------------------------------------------------------- Update check
+
+    def _check_for_update(self) -> None:
+        import update_check
+        self.run_async(update_check.fetch_latest_release, self._on_update_check)
+
+    def _on_update_check(self, result) -> None:
+        import update_check
+        tag, url = result
+        if tag and url and update_check.is_newer(tag, __version__):
+            self._release_url = url
+            self._update_label.config(text=f"Update available: {tag}")
+            self._update_banner.grid(row=8, column=0, columnspan=3, pady=(6, 0), sticky="w")
+
+    def _open_release(self) -> None:
+        import webbrowser
+        if self._release_url:
+            webbrowser.open(self._release_url)
+
     # ---------------------------------------------------------- run_async
 
     def run_async(self, fn, on_done=None):
@@ -372,6 +400,7 @@ def main() -> None:
     root = tk.Tk()
     app = App(root)
     root.protocol("WM_DELETE_WINDOW", app._on_close)
+    root.after(500, app._check_for_update)
     root.mainloop()
 
 
