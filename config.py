@@ -38,6 +38,14 @@ def save(config: Config, path: Path = CONFIG_PATH) -> None:
     )
 
 
+def is_complete(config: "Config | None") -> bool:
+    """True when all three core fields are non-empty (player fields optional).
+    Used to decide whether to auto-start watching on launch."""
+    if config is None:
+        return False
+    return bool(config.watch_dir and config.api_url and config.api_key)
+
+
 def _toml_str(value: str) -> str:
     escaped = (
         value

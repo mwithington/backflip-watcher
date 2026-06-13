@@ -247,7 +247,7 @@ class App:
 
     # ---------------------------------------------------------------- Actions
 
-    def _start(self) -> None:
+    def _start(self, auto: bool = False) -> None:
         watch_dir = self._dir_var.get().strip()
         api_url   = self._url_var.get().strip()
         api_key   = self._key_var.get().strip()
@@ -279,7 +279,8 @@ class App:
 
         self._start_btn.config(state=tk.DISABLED)
         self._stop_btn.config(state=tk.NORMAL)
-        self._log(f"▶  Watching {watch_dir}")
+        verb = "Auto-started watching" if auto else "Watching"
+        self._log(f"▶  {verb} {watch_dir}")
 
     def _catchup(self) -> None:
         replays = sorted(
@@ -302,6 +303,13 @@ class App:
         self._start_btn.config(state=tk.NORMAL)
         self._stop_btn.config(state=tk.DISABLED)
         self._log("■  Stopped.")
+
+    def _maybe_autostart(self) -> None:
+        if self.observer is not None:   # already watching; self-defensive
+            return
+        conf = cfg.load()
+        if cfg.is_complete(conf) and Path(conf.watch_dir).is_dir():
+            self._start(auto=True)
 
     # ---------------------------------------------------------- Update check
 
@@ -509,6 +517,7 @@ def main() -> None:
     root = tk.Tk()
     app = App(root)
     root.protocol("WM_DELETE_WINDOW", app._on_close)
+    root.after(0, app._maybe_autostart)
     root.after(500, app._check_for_update)
     root.mainloop()
 

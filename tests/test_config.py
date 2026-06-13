@@ -51,3 +51,15 @@ def test_load_old_config_without_player_fields(tmp_path):
     assert loaded is not None
     assert loaded.player_id == ""
     assert loaded.player_name == ""
+
+
+def test_is_complete_true_when_core_fields_present():
+    c = cfg.Config(watch_dir="d", api_url="u", api_key="k")
+    assert cfg.is_complete(c) is True
+
+
+def test_is_complete_false_when_any_core_field_blank():
+    assert cfg.is_complete(cfg.Config(watch_dir="", api_url="u", api_key="k")) is False
+    assert cfg.is_complete(cfg.Config(watch_dir="d", api_url="", api_key="k")) is False
+    assert cfg.is_complete(cfg.Config(watch_dir="d", api_url="u", api_key="")) is False
+    assert cfg.is_complete(None) is False
