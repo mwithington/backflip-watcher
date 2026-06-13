@@ -167,4 +167,6 @@ class ApiClient:
             return False, str(e)
         if resp.status_code == 200 and resp.headers.get("Content-Type", "").startswith("image/png"):
             return True, resp.content
+        if resp.status_code == 200:
+            return False, "unexpected content type from server"
         return False, self._error_text(resp)

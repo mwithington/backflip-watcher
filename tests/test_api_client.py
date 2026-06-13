@@ -5,7 +5,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import httpx
-import pytest
 
 from api_client import ApiClient
 
@@ -263,3 +262,11 @@ def test_get_heatmap_json_error_is_surfaced():
     ok, msg = _client(handler).get_heatmap("r1", "u1")
     assert ok is False
     assert "positioning" in msg.lower()
+
+
+def test_get_heatmap_200_wrong_content_type_is_error():
+    def handler(request):
+        return httpx.Response(200, content=b"oops", headers={"Content-Type": "text/plain"})
+    ok, msg = _client(handler).get_heatmap("r1", "u1")
+    assert ok is False
+    assert "content type" in msg.lower()
