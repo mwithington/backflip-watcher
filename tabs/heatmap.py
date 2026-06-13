@@ -53,7 +53,11 @@ class HeatmapTab:
         if not ok:
             self._status.config(text=f"couldn't load — {data}")
             return
-        img = Image.open(io.BytesIO(data))
-        self._photo = ImageTk.PhotoImage(img)
+        try:
+            img = Image.open(io.BytesIO(data))
+            self._photo = ImageTk.PhotoImage(img)
+        except Exception as e:
+            self._status.config(text=f"couldn't render image — {e}")
+            return
         self._canvas.config(image=self._photo)
         self._status.config(text="")

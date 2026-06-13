@@ -22,7 +22,10 @@ jobs:
         run: pip install pyinstaller watchdog httpx pillow
 
       - name: Build EXE
-        run: pyinstaller --onefile --windowed --name backflip-watcher main.py
+        # --hidden-import PIL.ImageTk: the Tk image bridge isn't auto-detected by
+        # PyInstaller's static analysis, so the Heatmap tab would ImportError at
+        # runtime without it.
+        run: pyinstaller --onefile --windowed --name backflip-watcher --hidden-import PIL.ImageTk main.py
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
