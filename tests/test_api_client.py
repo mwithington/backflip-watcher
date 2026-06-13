@@ -57,9 +57,10 @@ def test_upload_replay_no_retry_on_401(tmp_path):
         calls["n"] += 1
         return httpx.Response(401, json={"error": "unauthorized"})
 
-    ok, msg = _client(handler).upload_replay(replay)
+    ok, err = _client(handler).upload_replay(replay)
     assert ok is False
-    assert "unauthorized" in msg.lower()
+    assert err["permanent"] is True
+    assert "unauthorized" in err["error"].lower()
     assert calls["n"] == 1
 
 
@@ -72,8 +73,9 @@ def test_upload_replay_no_retry_on_422(tmp_path):
         calls["n"] += 1
         return httpx.Response(422, json={"error": "corrupt"})
 
-    ok, msg = _client(handler).upload_replay(replay)
+    ok, err = _client(handler).upload_replay(replay)
     assert ok is False
+    assert err["permanent"] is True
     assert calls["n"] == 1
 
 
@@ -88,9 +90,25 @@ def test_upload_replay_retries_once_on_500(tmp_path, monkeypatch):
         calls["n"] += 1
         return httpx.Response(500, json={})
 
-    ok, _ = _client(handler).upload_replay(replay)
+    ok, err = _client(handler).upload_replay(replay)
     assert ok is False
+    assert err["permanent"] is False
     assert calls["n"] == 2
+
+
+def test_upload_replay_timeout_is_transient(tmp_path, monkeypatch):
+    import api_client
+    monkeypatch.setattr(api_client.time, "sleep", lambda *_: None)
+    replay = tmp_path / "game.replay"
+    replay.write_bytes(b"data")
+
+    def handler(request):
+        raise httpx.ReadTimeout("slow")
+
+    ok, err = _client(handler).upload_replay(replay)
+    assert ok is False
+    assert err["permanent"] is False
+    assert "timed out" in err["error"].lower()
 
 
 def test_upload_replay_succeeds_on_second_attempt(tmp_path, monkeypatch):

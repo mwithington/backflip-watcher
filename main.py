@@ -385,7 +385,8 @@ class App:
             if isinstance(result, dict) and result.get("alias_error"):
                 self.root.after(0, self._log, f"✗ alias: {result['alias_error']}")
         else:
-            self.root.after(0, self._log, f"✗  {path.name} — {result}")
+            err = result.get("error", "upload failed") if isinstance(result, dict) else str(result)
+            self.root.after(0, self._log, f"✗  {path.name} — {err}")
 
     # ---------------------------------------------------------------- Logging
 

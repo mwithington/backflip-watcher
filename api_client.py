@@ -41,7 +41,8 @@ class ApiClient:
     def upload_replay(self, path: Path, *, session_id: str | None = None,
                       alias: str | None = None) -> tuple[bool, dict | str]:
         """POST /replay. Retries once on 5xx / network error. On success returns
-        (True, response_json). On failure (False, error_message)."""
+        (True, response_json). On failure returns (False, {"error": str,
+        "permanent": bool}) — permanent=True for 401/422 (never auto-retry)."""
         data = {}
         if session_id:
             data["session_id"] = session_id
@@ -62,22 +63,22 @@ class ApiClient:
                         return True, {}
                 err = self._error_text(resp)
                 if resp.status_code in _UPLOAD_NO_RETRY:
-                    return False, err
+                    return False, {"error": err, "permanent": True}
                 if attempt == 0:
                     time.sleep(5)
                     continue
-                return False, err
+                return False, {"error": err, "permanent": False}
             except httpx.TimeoutException:
                 if attempt == 0:
                     time.sleep(5)
                     continue
-                return False, "request timed out"
+                return False, {"error": "request timed out", "permanent": False}
             except Exception as e:
                 if attempt == 0:
                     time.sleep(5)
                     continue
-                return False, str(e)
-        return False, "upload failed"
+                return False, {"error": str(e), "permanent": False}
+        return False, {"error": "upload failed", "permanent": False}
 
     def start_session(self, name: str = "") -> tuple[bool, dict | str]:
         """POST /session/start. (True, json) on 200; (False, error) otherwise.
