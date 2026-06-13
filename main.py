@@ -144,6 +144,13 @@ class App:
 
         tk.Label(f, text="Name next replay:").grid(row=5, column=0, sticky="w", **pad)
         self._alias_var = tk.StringVar()
+        # Mirror the entry to a plain attribute on the UI thread (trace fires on
+        # the UI thread); upload runs on a worker thread and must not call
+        # StringVar.get() (Tcl isn't thread-safe). Workers read _pending_alias.
+        self._pending_alias = ""
+        self._alias_var.trace_add(
+            "write", lambda *_: setattr(self, "_pending_alias", self._alias_var.get())
+        )
         tk.Entry(f, textvariable=self._alias_var, width=24).grid(row=5, column=1, sticky="w", **pad)
 
         btn_row = tk.Frame(f)
@@ -320,9 +327,12 @@ class App:
     def _refresh_retry_tree(self) -> None:
         self._retry_tree.delete(*self._retry_tree.get_children())
         for it in self.retry_queue.items():
-            status = "failed — gave up" if it.status == "failed" else f"retry {it.attempts}/3"
+            # max(1, …) avoids a "retry 0/3" flash right after a manual Retry
+            # (which sets attempts=0 until the next attempt increments it).
+            shown = max(1, it.attempts)
+            status = "failed — gave up" if it.status == "failed" else f"retry {shown}/3"
             self._retry_tree.insert("", tk.END, iid=str(it.id),
-                                    values=(it.name, it.attempts, status, it.last_error))
+                                    values=(it.name, shown, status, it.last_error))
 
     # ---------------------------------------------------------- run_async
 
@@ -399,7 +409,7 @@ class App:
         if self.client is None:
             self.root.after(0, self._log, f"✗  {path.name} — settings not saved")
             return
-        alias = self._alias_var.get().strip() or None
+        alias = self._pending_alias.strip() or None  # plain attr — thread-safe
         ok, result = self.client.upload_replay(path, session_id=self._session_id, alias=alias)
         if ok:
             state.mark_uploaded(path.name, self.uploaded)
@@ -435,12 +445,15 @@ class App:
 
     def _start_retry_timer(self) -> None:
         self._retry_next = {}  # item id -> monotonic seconds when it may retry next
+        self._retry_in_flight = set()  # item ids with an upload currently running
         self._retry_tick()
 
     def _retry_tick(self) -> None:
         import time
         now = time.monotonic()
         for it in self.retry_queue.pending():
+            if it.id in self._retry_in_flight:
+                continue  # don't launch a second upload for the same item
             due = self._retry_next.get(it.id, 0)
             if now >= due:
                 self._retry_next[it.id] = now + 60
@@ -450,6 +463,7 @@ class App:
     def _do_retry(self, item) -> None:
         if self.client is None:
             return
+        self._retry_in_flight.add(item.id)
         def work():
             # alias=None on retries: the "name next replay" entry was consumed
             # (and cleared) by the original upload; a retry must not re-tag.
@@ -457,6 +471,7 @@ class App:
         self.run_async(work, lambda res: self._on_retry_result(item, res))
 
     def _on_retry_result(self, item, result) -> None:
+        self._retry_in_flight.discard(item.id)
         ok, payload = result
         if ok:
             state.mark_uploaded(item.path.name, self.uploaded)
