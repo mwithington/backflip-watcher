@@ -20,6 +20,7 @@ def test_parse_version_invalid_returns_none():
     assert parse_version("") is None
     assert parse_version("latest") is None
     assert parse_version("v1.x") is None
+    assert parse_version("v1.") is None
     assert parse_version(None) is None
 
 
@@ -78,4 +79,10 @@ def test_fetch_latest_release_malformed_json_returns_none():
     def handler(request):
         return httpx.Response(200, content=b"not json",
                               headers={"Content-Type": "application/json"})
+    assert fetch_latest_release(client=_client(handler)) == (None, None)
+
+
+def test_fetch_latest_release_missing_keys_returns_none():
+    def handler(request):
+        return httpx.Response(200, json={})
     assert fetch_latest_release(client=_client(handler)) == (None, None)
