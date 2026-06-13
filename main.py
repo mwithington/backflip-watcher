@@ -13,6 +13,7 @@ import config as cfg
 import state
 from api_client import ApiClient
 from tabs.last_game import LastGameTab
+from tabs.session import SessionTab
 
 DEFAULT_REPLAY_DIR = (
     Path.home()
@@ -85,6 +86,8 @@ class App:
         self.notebook.add(watcher_tab, text="Watcher")
         self.last_game = LastGameTab(self.notebook, self)
         self.notebook.add(self.last_game.frame, text="Last Game")
+        self.session_tab = SessionTab(self.notebook, self)
+        self.notebook.add(self.session_tab.frame, text="Session")
         f = tk.Frame(watcher_tab, padx=12, pady=10)
         f.pack(fill=tk.BOTH, expand=True)
 
