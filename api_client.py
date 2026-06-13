@@ -78,3 +78,34 @@ class ApiClient:
                     continue
                 return False, str(e)
         return False, "upload failed"
+
+    def start_session(self, name: str = "") -> tuple[bool, dict | str]:
+        """POST /session/start. (True, json) on 200; (False, error) otherwise.
+        On 409 the error string includes the existing session_id when present."""
+        try:
+            resp = self._send("POST", "/session/start", timeout=10,
+                              json={"name": name} if name else {})
+        except Exception as e:
+            return False, str(e)
+        if resp.status_code == 200:
+            return True, resp.json()
+        if resp.status_code == 409:
+            try:
+                body = resp.json()
+            except Exception:
+                body = {}
+            sid = body.get("session_id", "")
+            base = body.get("error", "conflict")
+            return False, f"{base} ({sid})" if sid else base
+        return False, self._error_text(resp)
+
+    def end_session(self, session_id: str) -> tuple[bool, dict | str]:
+        """POST /session/end."""
+        try:
+            resp = self._send("POST", "/session/end", timeout=10,
+                              json={"session_id": session_id})
+        except Exception as e:
+            return False, str(e)
+        if resp.status_code == 200:
+            return True, resp.json()
+        return False, self._error_text(resp)

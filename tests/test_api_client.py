@@ -106,3 +106,38 @@ def test_upload_replay_succeeds_on_second_attempt(tmp_path, monkeypatch):
 
     ok, _ = _client(handler).upload_replay(replay)
     assert ok is True
+
+
+def test_start_session_returns_id():
+    def handler(request):
+        assert request.url.path == "/session/start"
+        assert request.method == "POST"
+        return httpx.Response(200, json={"session_id": "s1", "name": "friday"})
+    ok, data = _client(handler).start_session("friday")
+    assert ok is True
+    assert data["session_id"] == "s1"
+
+
+def test_start_session_409_returns_error_with_existing_id():
+    def handler(request):
+        return httpx.Response(409, json={"error": "active session already exists",
+                                         "session_id": "old"})
+    ok, data = _client(handler).start_session("x")
+    assert ok is False
+    assert "old" in data
+
+
+def test_end_session_ok():
+    def handler(request):
+        assert request.url.path == "/session/end"
+        return httpx.Response(200, json={"ok": True})
+    ok, _ = _client(handler).end_session("s1")
+    assert ok is True
+
+
+def test_end_session_failure():
+    def handler(request):
+        return httpx.Response(500, json={"error": "internal error"})
+    ok, msg = _client(handler).end_session("s1")
+    assert ok is False
+    assert "internal" in msg.lower()
