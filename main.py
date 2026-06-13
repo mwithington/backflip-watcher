@@ -12,6 +12,7 @@ from watchdog.observers import Observer
 import config as cfg
 import state
 from api_client import ApiClient
+from tabs.heatmap import HeatmapTab
 from tabs.history import HistoryTab
 from tabs.last_game import LastGameTab
 from tabs.session import SessionTab
@@ -91,6 +92,8 @@ class App:
         self.notebook.add(self.session_tab.frame, text="Session")
         self.history_tab = HistoryTab(self.notebook, self)
         self.notebook.add(self.history_tab.frame, text="History")
+        self.heatmap_tab = HeatmapTab(self.notebook, self)
+        self.notebook.add(self.heatmap_tab.frame, text="Heatmap")
         f = tk.Frame(watcher_tab, padx=12, pady=10)
         f.pack(fill=tk.BOTH, expand=True)
 

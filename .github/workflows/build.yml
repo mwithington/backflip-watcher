@@ -19,7 +19,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install pyinstaller watchdog httpx
+        run: pip install pyinstaller watchdog httpx pillow
 
       - name: Build EXE
         run: pyinstaller --onefile --windowed --name backflip-watcher main.py
