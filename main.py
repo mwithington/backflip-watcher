@@ -11,6 +11,7 @@ from watchdog.observers import Observer
 
 import config as cfg
 import state
+from version import __version__
 from api_client import ApiClient
 from tabs.heatmap import HeatmapTab
 from tabs.history import HistoryTab
@@ -60,7 +61,7 @@ class _ReplayHandler(FileSystemEventHandler):
 class App:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("Backflip Watcher")
+        self.root.title(f"Backflip Watcher v{__version__}")
         self.root.resizable(False, False)
         self.observer: Observer | None = None
         self.uploaded: set[str] = set()
