@@ -21,6 +21,11 @@ jobs:
       - name: Install dependencies
         run: pip install pyinstaller watchdog httpx pillow
 
+      - name: Stamp version
+        run: |
+          "__version__ = `"1.${{ github.run_number }}`"" | Out-File -Encoding utf8 version.py
+        shell: pwsh
+
       - name: Build EXE
         # --hidden-import PIL.ImageTk: the Tk image bridge isn't auto-detected by
         # PyInstaller's static analysis, so the Heatmap tab would ImportError at
@@ -33,15 +38,15 @@ jobs:
           name: backflip-watcher-exe
           path: dist/backflip-watcher.exe
 
-      - name: Publish latest release
+      - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: Latest Build
-          prerelease: true
+          tag_name: v1.${{ github.run_number }}
+          name: v1.${{ github.run_number }}
+          prerelease: false
           files: dist/backflip-watcher.exe
           body: |
-            Automatically built from the latest commit on `main`.
+            Automatically built from the latest commit on `main`/`master`.
 
             **Download `backflip-watcher.exe` below to get started.**
 
