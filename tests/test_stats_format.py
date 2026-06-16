@@ -59,3 +59,18 @@ def test_team_block_empty_team_returns_placeholder():
     s = _stats()
     s["players"] = [p for p in s["players"] if p["team"] == "blue"]
     assert team_block(s, "orange") == "(no players)"
+
+
+# --- format_duration ---
+
+def test_format_duration_minutes_seconds():
+    from stats_format import format_duration
+    assert format_duration(312) == "5:12"
+    assert format_duration(60) == "1:00"
+    assert format_duration(5) == "0:05"
+    assert format_duration(0) == "0:00"
+
+
+def test_format_duration_none_is_dash():
+    from stats_format import format_duration
+    assert format_duration(None) == "—"

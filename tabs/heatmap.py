@@ -5,6 +5,8 @@ from tkinter import ttk
 
 from PIL import Image, ImageTk
 
+import stats_format
+
 
 class HeatmapTab:
     def __init__(self, notebook, app):
@@ -20,6 +22,8 @@ class HeatmapTab:
         self._player = ttk.Combobox(top, state="readonly", width=24)
         self._player.pack(side=tk.LEFT, padx=4)
         tk.Button(top, text="Generate", command=self._generate).pack(side=tk.LEFT)
+        self._duration = tk.Label(top, text="")
+        self._duration.pack(side=tk.LEFT, padx=12)
         self._status = tk.Label(self.frame, text="Pick a replay from History.")
         self._status.pack()
         self._canvas = tk.Label(self.frame)
@@ -34,6 +38,20 @@ class HeatmapTab:
             self._status.config(text="No players loaded — Save & Start on the Watcher tab first.")
         else:
             self._status.config(text="Pick a player and click Generate.")
+        self._load_duration(replay_id)
+
+    def _load_duration(self, replay_id: str):
+        self._duration.config(text="")
+        if self.app.client is None:
+            return
+        self.app.run_async(
+            lambda: self.app.client.get_replay_stats(replay_id), self._on_duration
+        )
+
+    def _on_duration(self, result):
+        ok, stats = result
+        secs = stats.get("duration_seconds") if ok and isinstance(stats, dict) else None
+        self._duration.config(text=f"Duration: {stats_format.format_duration(secs)}")
 
     def _generate(self):
         name = self._player.get()

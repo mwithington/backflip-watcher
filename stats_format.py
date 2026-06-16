@@ -18,6 +18,14 @@ def fmt_round(val) -> str:
     return _DASH if val is None else str(int(round(val)))
 
 
+def format_duration(seconds) -> str:
+    """Whole seconds -> 'M:SS'. '—' when unknown."""
+    if seconds is None:
+        return _DASH
+    total = int(seconds)
+    return f"{total // 60}:{total % 60:02d}"
+
+
 def header_line(stats: dict) -> str:
     map_name = stats.get("map_name") or "Unknown Map"
     mode = stats.get("game_mode") or "Unknown Mode"
